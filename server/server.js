@@ -9,11 +9,10 @@ app.use(express.json());
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-  'Accept': 'application/json, text/plain, */*',
+  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   'Accept-Language': 'vi,en-US;q=0.9,en;q=0.8',
 };
 
-// API Endpoint to clean and extract any novel / any chapter
 app.get('/api/extract', async (req, res) => {
   try {
     let targetUrl = req.query.url;
@@ -28,21 +27,19 @@ app.get('/api/extract', async (req, res) => {
 
     const parsedUrl = new URL(targetUrl);
     const origin = parsedUrl.origin;
-    const pathname = parsedUrl.pathname; // e.g. /truyen/cuu-thien-tue
+    const pathname = parsedUrl.pathname;
 
-    // Extract story slug from pathname: /truyen/:slug
     const slugMatch = pathname.match(/\/truyen\/([^\/]+)/i);
     const storySlug = slugMatch ? slugMatch[1] : null;
 
-    // Extract chapter number from query string ?chuong=X or chuong-X
-    const chuongMatch = targetUrl.match(/chuong=(\d+)/i) || targetUrl.match(/chuong-(\d+)/i);
+    const chuongMatch = targetUrl.match(/chuong[-=](\d+)/i);
     const currentChuongNum = chuongMatch ? parseInt(chuongMatch[1], 10) : 1;
 
-    console.log(`[Cleaner Proxy] Extracting Novel: "${storySlug}", Chapter: ${currentChuongNum}`);
+    console.log(`[Cleaner Proxy] Extracting URL: ${targetUrl}`);
 
+    // 1. Specialized API extraction for bachnguyetquang.online
     if (storySlug && origin.includes('bachnguyetquang.online')) {
       try {
-        // 1. Fetch story metadata
         const storyApiUrl = `${origin}/api/story/${storySlug}?slug=${storySlug}`;
         const storyRes = await axios.get(storyApiUrl, { headers: HEADERS });
         const storyData = storyRes.data?.data || storyRes.data;
@@ -51,12 +48,10 @@ app.get('/api/extract', async (req, res) => {
           const storyId = storyData.id;
           const totalChapters = storyData.chapter_count || 1;
 
-          // 2. Fetch chapter content
           const chapterApiUrl = `${origin}/api/chapter/xxx?story_id=${storyId}&order=${currentChuongNum}`;
           const chapterRes = await axios.get(chapterApiUrl, { headers: HEADERS });
           const chapterData = chapterRes.data;
 
-          // 3. Generate chapter list for dropdown navigation
           let chapterList = [];
           for (let i = 1; i <= totalChapters; i++) {
             chapterList.push({
@@ -67,7 +62,6 @@ app.get('/api/extract', async (req, res) => {
           }
 
           if (chapterData && chapterData.content) {
-            // Parse HTML content string into clean paragraph lines
             const $ = cheerio.load(chapterData.content);
             const paragraphs = [];
 
@@ -78,7 +72,6 @@ app.get('/api/extract', async (req, res) => {
               }
             });
 
-            // If no <p> tags, split by newline
             if (paragraphs.length === 0) {
               const rawText = $.text();
               rawText.split('\n').forEach(line => {
@@ -87,7 +80,6 @@ app.get('/api/extract', async (req, res) => {
               });
             }
 
-            // Build previous / next links
             const prevUrl = currentChuongNum > 1 ? `${origin}/truyen/${storySlug}?chuong=${currentChuongNum - 1}` : null;
             const nextUrl = currentChuongNum < totalChapters ? `${origin}/truyen/${storySlug}?chuong=${currentChuongNum + 1}` : null;
 
@@ -108,31 +100,89 @@ app.get('/api/extract', async (req, res) => {
           }
         }
       } catch (apiErr) {
-        console.warn('[API Fallback Warning]: Direct API fetch failed, falling back to HTML Scraping:', apiErr.message);
+        console.warn('[API Fallback Warning]: Direct API fetch failed, falling back to Universal Scraper:', apiErr.message);
       }
     }
 
-    // Generic HTML Scraper Fallback
+    // 2. Universal Scraper (Supports comong.site, truyenfull, metruyenchu, etc.)
     const response = await axios.get(targetUrl, { headers: HEADERS, timeout: 15000 });
     const $ = cheerio.load(response.data);
 
-    let novelTitle = $('meta[property="og:title"]').attr('content') || $('title').text() || 'Đọc Truyện';
-    novelTitle = novelTitle.replace(/ - Đọc truyện online miễn phí/g, '').trim();
+    let novelTitle = $('.chapter-wrapper h1').first().text().trim() ||
+                     $('.book-title').text().trim() ||
+                     $('h1').first().text().trim() ||
+                     $('meta[property="og:title"]').attr('content') ||
+                     $('title').text().trim();
+
+    novelTitle = novelTitle.replace(/ - Đọc truyện online miễn phí/g, '').replace(/ - Cổ Mộng/g, '').trim();
+
+    let chapterTitle = $('.chapter-wrapper p.text-center').first().text().trim() ||
+                       $('.chapter-title').text().trim() ||
+                       $('.title-chap').text().trim() ||
+                       `Chương ${currentChuongNum}`;
+
+    // Prev / Next links extraction
+    let prevUrl = $('.chapter-prev').attr('href') ||
+                  $('a:contains("Chương trước")').attr('href') ||
+                  $('a:contains("Chương Trước")').attr('href') ||
+                  $('a.prev-chap').attr('href') || null;
+
+    let nextUrl = $('.chapter-next').attr('href') ||
+                  $('a:contains("Chương tiếp")').attr('href') ||
+                  $('a:contains("Chương Tiếp")').attr('href') ||
+                  $('a:contains("Chương sau")').attr('href') ||
+                  $('a:contains("Chương Sau")').attr('href') ||
+                  $('a.next-chap').attr('href') || null;
+
+    if (prevUrl && !prevUrl.startsWith('http')) {
+      prevUrl = new URL(prevUrl, origin).href;
+    }
+    if (nextUrl && !nextUrl.startsWith('http')) {
+      nextUrl = new URL(nextUrl, origin).href;
+    }
+
+    // Paragraphs extraction
+    const contentSelectors = [
+      '.chapter-content',
+      '#chapter-c',
+      '.content-chap',
+      '.box-chap',
+      '#content',
+      '.reading-content',
+      '.chapter-body',
+      'article'
+    ];
 
     let paragraphs = [];
-    $('p').each((_, el) => {
-      const text = $(el).text().trim();
-      if (text.length > 10 && !text.includes('©') && !text.includes('Bạch Nguyệt Quang')) {
-        paragraphs.push(text);
+    for (const selector of contentSelectors) {
+      if ($(selector).length > 0) {
+        $(selector).find('p').each((_, el) => {
+          const text = $(el).text().trim();
+          if (text && text !== '&nbsp;') paragraphs.push(text);
+        });
+        if (paragraphs.length === 0) {
+          const rawText = $(selector).text();
+          paragraphs = rawText.split('\n').map(p => p.trim()).filter(Boolean);
+        }
+        if (paragraphs.length > 0) break;
       }
-    });
+    }
 
-    const prevUrl = currentChuongNum > 1 ? `${origin}${pathname}?chuong=${currentChuongNum - 1}` : null;
-    const nextUrl = `${origin}${pathname}?chuong=${currentChuongNum + 1}`;
+    if (paragraphs.length === 0) {
+      $('p').each((_, el) => {
+        const text = $(el).text().trim();
+        if (text.length > 15 && !text.includes('©') && !text.includes('Cổ Mộng')) {
+          paragraphs.push(text);
+        }
+      });
+    }
 
+    paragraphs = paragraphs.filter((item, index, self) => self.indexOf(item) === index);
+
+    // Fallback chapter list
     const fallbackList = [];
-    for (let i = 1; i <= 20; i++) {
-      fallbackList.push({ order: i, title: `Chương ${i}`, url: `${origin}${pathname}?chuong=${i}` });
+    for (let i = 1; i <= 30; i++) {
+      fallbackList.push({ order: i, title: `Chương ${i}`, url: `${origin}${pathname.replace(/chuong[-=]\d+/i, `chuong-${i}`)}` });
     }
 
     return res.json({
@@ -140,9 +190,9 @@ app.get('/api/extract', async (req, res) => {
       url: targetUrl,
       storySlug,
       novelTitle,
-      chapterTitle: `Chương ${currentChuongNum}`,
+      chapterTitle,
       currentChapter: currentChuongNum,
-      totalChapters: 20,
+      totalChapters: 30,
       prevUrl,
       nextUrl,
       chapterList: fallbackList,
