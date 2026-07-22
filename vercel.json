@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/api/extract", "destination": "/api/extract.js" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
