@@ -14,6 +14,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 
+const DEFAULT_SAMPLE_URL = 'https://bachnguyetquang.online/truyen/cuu-thien-tue?chuong=1';
+
 export default function App() {
   const [urlInput, setUrlInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -39,16 +41,10 @@ export default function App() {
     setFontFamily(savedFont);
     setRecentHistory(savedHistory);
 
-    // Auto-load last read URL if available
-    if (savedHistory.length > 0) {
-      setUrlInput(savedHistory[0].url);
-      fetchChapter(savedHistory[0].url);
-    } else {
-      // Default sample URL
-      const sampleUrl = 'https://bachnguyetquang.online/truyen/cuu-thien-tue?chuong=7';
-      setUrlInput(sampleUrl);
-      fetchChapter(sampleUrl);
-    }
+    // Auto-load last read URL if available, otherwise sample URL
+    const initialUrl = savedHistory.length > 0 ? savedHistory[0].url : DEFAULT_SAMPLE_URL;
+    setUrlInput(initialUrl);
+    fetchChapter(initialUrl);
   }, []);
 
   // Sync theme attribute to <html> tag
@@ -83,13 +79,18 @@ export default function App() {
   };
 
   const fetchChapter = async (targetUrl) => {
-    if (!targetUrl.trim()) return;
+    // If input is empty, fallback to default sample link
+    let urlToFetch = targetUrl ? targetUrl.trim() : '';
+    if (!urlToFetch) {
+      urlToFetch = DEFAULT_SAMPLE_URL;
+      setUrlInput(DEFAULT_SAMPLE_URL);
+    }
 
     setLoading(true);
     setError('');
 
     try {
-      const response = await fetch(`/api/extract?url=${encodeURIComponent(targetUrl)}`);
+      const response = await fetch(`/api/extract?url=${encodeURIComponent(urlToFetch)}`);
       const data = await response.json();
 
       if (!data.success) {
@@ -97,7 +98,7 @@ export default function App() {
       }
 
       setChapterData(data);
-      saveToHistory(targetUrl, data.novelTitle, data.chapterTitle);
+      saveToHistory(urlToFetch, data.novelTitle, data.chapterTitle);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.error(err);
@@ -134,7 +135,7 @@ export default function App() {
             <input
               type="text"
               className="url-input"
-              placeholder="Dán link bất kỳ bộ truyện/chương nào (Ví dụ: https://bachnguyetquang.online/truyen/...)"
+              placeholder="Dán link truyện... (Để trống và bấm 'Đọc Sạch' sẽ mở truyện mẫu)"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
             />
