@@ -7,6 +7,26 @@ const HEADERS = {
   'Accept-Language': 'vi,en-US;q=0.9,en;q=0.8',
 };
 
+function buildChapterUrl(url, targetChapterNum) {
+  if (url.match(/([?&]chuong[=-])\d+/i)) {
+    return url.replace(/([?&]chuong[=-])\d+/i, `$1${targetChapterNum}`);
+  }
+  if (url.match(/(\/chuong[_\-])\d+/i)) {
+    return url.replace(/(\/chuong[_\-])\d+/i, `$1${targetChapterNum}`);
+  }
+  if (url.match(/(\/chuong)\d+/i)) {
+    return url.replace(/(\/chuong)\d+/i, `$1${targetChapterNum}`);
+  }
+  const parsed = new URL(url);
+  parsed.searchParams.set('chuong', targetChapterNum);
+  return parsed.toString();
+}
+
+function extractChapterNumber(url) {
+  const match = url.match(/chuong[_\-=](\d+)/i) || url.match(/chuong(\d+)/i);
+  return match ? parseInt(match[1], 10) : 1;
+}
+
 export default async function handler(req, res) {
   try {
     let targetUrl = req.query.url;
@@ -25,9 +45,7 @@ export default async function handler(req, res) {
 
     const slugMatch = pathname.match(/\/truyen\/([^\/]+)/i);
     const storySlug = slugMatch ? slugMatch[1] : null;
-
-    const chuongMatch = targetUrl.match(/chuong[-=](\d+)/i);
-    const currentChuongNum = chuongMatch ? parseInt(chuongMatch[1], 10) : 1;
+    const currentChuongNum = extractChapterNumber(targetUrl);
 
     // 1. Specialized API extraction for bachnguyetquang.online
     if (storySlug && origin.includes('bachnguyetquang.online')) {
@@ -49,7 +67,7 @@ export default async function handler(req, res) {
             chapterList.push({
               order: i,
               title: `Chương ${i}`,
-              url: `${origin}/truyen/${storySlug}?chuong=${i}`
+              url: buildChapterUrl(targetUrl, i)
             });
           }
 
@@ -72,8 +90,8 @@ export default async function handler(req, res) {
               });
             }
 
-            const prevUrl = currentChuongNum > 1 ? `${origin}/truyen/${storySlug}?chuong=${currentChuongNum - 1}` : null;
-            const nextUrl = currentChuongNum < totalChapters ? `${origin}/truyen/${storySlug}?chuong=${currentChuongNum + 1}` : null;
+            const prevUrl = currentChuongNum > 1 ? buildChapterUrl(targetUrl, currentChuongNum - 1) : null;
+            const nextUrl = currentChuongNum < totalChapters ? buildChapterUrl(targetUrl, currentChuongNum + 1) : null;
 
             return res.status(200).json({
               success: true,
@@ -132,6 +150,13 @@ export default async function handler(req, res) {
       nextUrl = new URL(nextUrl, origin).href;
     }
 
+    if (!prevUrl && currentChuongNum > 1) {
+      prevUrl = buildChapterUrl(targetUrl, currentChuongNum - 1);
+    }
+    if (!nextUrl) {
+      nextUrl = buildChapterUrl(targetUrl, currentChuongNum + 1);
+    }
+
     const contentSelectors = [
       '.chapter-content',
       '#chapter-c',
@@ -170,8 +195,13 @@ export default async function handler(req, res) {
     paragraphs = paragraphs.filter((item, index, self) => self.indexOf(item) === index);
 
     const fallbackList = [];
-    for (let i = 1; i <= 30; i++) {
-      fallbackList.push({ order: i, title: `Chương ${i}`, url: `${origin}${pathname.replace(/chuong[-=]\d+/i, `chuong-${i}`)}` });
+    const maxChapters = Math.max(currentChuongNum + 15, 30);
+    for (let i = 1; i <= maxChapters; i++) {
+      fallbackList.push({
+        order: i,
+        title: `Chương ${i}`,
+        url: buildChapterUrl(targetUrl, i)
+      });
     }
 
     return res.status(200).json({
@@ -181,7 +211,7 @@ export default async function handler(req, res) {
       novelTitle,
       chapterTitle,
       currentChapter: currentChuongNum,
-      totalChapters: 30,
+      totalChapters: maxChapters,
       prevUrl,
       nextUrl,
       chapterList: fallbackList,
